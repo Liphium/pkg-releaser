@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      release-please-config:
+        description: Path to release-please-config.json
+        type: string
+        default: release-please-config.json
+      pkg-releaser-config:
+        description: Path to pkg-releaser.json
+        type: string
+        default: pkg-releaser.json
+      go-version-file:
+        description: Path to go.mod used by actions/setup-go
+        type: string
+        default: go.mod
+
+# Serialize runs: a release merge + its updater commit must not interleave.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Creates/updates per-package release PRs and, when a release PR was just
+      # merged, tags + publishes the releases.
+      - uses: googleapis/release-please-action@v5
+        with:
+          config-file: ${{ inputs.release-please-config }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  # After release-please (and on every plain push to main): point every module
+  # at the latest released versions of its internal dependencies. Commits
+  # directly to main, no PRs. Never touches release PR branches.
+  updater:
+    needs: release-please
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+
+      - name: Update cross-module dependencies
+        uses: Liphium/pkg-releaser/actions/update-deps@main
+        with:
+          config-file: ${{ inputs.pkg-releaser-config }}
+          token: ${{ github.token }}

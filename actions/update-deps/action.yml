@@ -1,0 +1,27 @@
+name: Update Go multi-module dependencies
+description: Updates cross-module Go dependencies using pkg-releaser.json and .release-please-manifest.json
+
+inputs:
+  config-file:
+    description: Path to pkg-releaser.json
+    required: false
+    default: pkg-releaser.json
+  token:
+    description: GitHub token used for git operations
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Run dependency updater
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PKG_RELEASER_CONFIG: ${{ inputs.config-file }}
+        UPDATER_REF: ${{ github.head_ref || github.ref_name }}
+      run: |
+        set -euo pipefail
+        git config --local user.email "action@github.com"
+        git config --local user.name "GitHub Action"
+        node "${{ github.action_path }}/../../scripts/update-deps.js"
