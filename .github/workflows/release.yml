@@ -57,7 +57,17 @@ jobs:
           go-version-file: ${{ inputs.go-version-file }}
 
       - name: Update cross-module dependencies
+        id: update-deps
         uses: Liphium/pkg-releaser/actions/update-deps@main
         with:
           config-file: ${{ inputs.pkg-releaser-config }}
           token: ${{ github.token }}
+
+      # Pushes made with GITHUB_TOKEN do not trigger new workflow runs, so
+      # re-run release-please here when dependencies were updated.
+      - name: Refresh release PRs
+        if: steps.update-deps.outputs.updated == 'true'
+        uses: googleapis/release-please-action@v5
+        with:
+          config-file: ${{ inputs.release-please-config }}
+          token: ${{ secrets.GITHUB_TOKEN }}

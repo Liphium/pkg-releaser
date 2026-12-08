@@ -113,10 +113,23 @@ function updateDependencies(config) {
     }
   }
 
-  // Commit updates across all steps, if there are any.
-  const files = dependencyTree
-    .flat()
-    .flatMap((m) => [`${m.path}/go.mod`, `${m.path}/go.sum`])
+  const goModDirs = findGoModDirs();
+  for (const dir of goModDirs) {
+    log(`go mod tidy (in ${dir})`);
+    try {
+      const output = run("go mod tidy", { cwd: dir });
+      if (output.trim()) console.log(output.trim());
+    } catch (err) {
+      console.error(`[update-deps] ERROR: go mod tidy in ${dir} failed:`);
+      console.error(err.stderr || err.message);
+      process.exit(1);
+    }
+  }
+
+  // Commit updates across all steps and modules, if there are any.
+  const allDirs = [...new Set([...dependencyTree.flat().map((m) => m.path), ...goModDirs])];
+  const files = allDirs
+    .flatMap((dir) => [`${dir}/go.mod`, `${dir}/go.sum`])
     .filter((f) => fs.existsSync(f));
   const status = git("status", "--porcelain", "--", ...files).trim();
   if (!status) {
@@ -130,8 +143,20 @@ function updateDependencies(config) {
   return true;
 }
 
+function findGoModDirs() {
+  const output = git("ls-files", "--", "go.mod", "*/go.mod").trim();
+  if (!output) return [];
+  return output.split(/\r?\n/).map((f) => path.dirname(f));
+}
+
 function git(...args) {
   return execFileSync("git", args, { encoding: "utf8" });
+}
+
+function setOutput(name, value) {
+  if (process.env.GITHUB_OUTPUT) {
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
+  }
 }
 
 function main() {
@@ -152,10 +177,14 @@ function main() {
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     const config = loadConfig();
-    if (!updateDependencies(config)) return;
+    if (!updateDependencies(config)) {
+      setOutput("updated", "false");
+      return;
+    }
     try {
       git("push", "origin", `HEAD:refs/heads/${branch}`);
       log("Pushed dependency updates.");
+      setOutput("updated", "true");
       return;
     } catch (err) {
       const latest = fetchBranch();

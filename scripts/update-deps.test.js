@@ -22,17 +22,29 @@ function simulate({
   config = DEFAULT_CONFIG,
   manifest,
   goMod = "require github.com/Liphium/neoroute/v2 v2.0.0\n",
+  goModFiles,
 } = {}) {
   const commands = [];
+  const tidyDirs = [];
   let base = "initial";
   let pushes = 0;
   let changed = false;
-  const invoke = (cmd) => {
+  const resolvedGoModFiles =
+    goModFiles ||
+    config["dependency-tree"]
+      .flat()
+      .map((m) => (m.path === "." ? "go.mod" : `${m.path}/go.mod`));
+  const invoke = (cmd, opts = {}) => {
     commands.push(cmd);
     if (cmd === "git status --porcelain") return dirty ? " M user-file" : "";
     if (cmd === "git rev-parse FETCH_HEAD") return base;
+    if (cmd === "git ls-files -- go.mod */go.mod") return resolvedGoModFiles.join("\n");
     if (cmd.startsWith("git status --porcelain --")) return changed ? " M go.mod" : "";
     if (cmd.startsWith("go get")) changed = true;
+    if (cmd === "go mod tidy") {
+      tidyDirs.push(opts.cwd);
+      changed = true;
+    }
     if (cmd.startsWith("git push")) {
       pushes++;
       if (pushFailure || (race && pushes === 1)) {
@@ -75,7 +87,7 @@ function simulate({
   } catch (err) {
     error = err;
   }
-  return { commands, pushes, error };
+  return { commands, tidyDirs, pushes, error };
 }
 
 test("syncs before reading manifest and preserves requested downgrades", () => {
@@ -135,4 +147,18 @@ test("rejects a dirty working tree before fetching or changing files", () => {
   const { commands, error } = simulate({ dirty: true });
   assert.match(error.message, /clean working tree/);
   assert(!commands.some((cmd) => cmd.startsWith("git fetch") || cmd.startsWith("go get")));
+});
+
+test("runs go mod tidy in all go.mod directories including examples and stages them", () => {
+  const { commands, tidyDirs, error } = simulate({
+    goModFiles: ["go.mod", "transporter/http/go.mod", "examples/basic/go.mod"],
+  });
+  assert.ifError(error);
+  assert.deepEqual(tidyDirs, [".", "transporter/http", "examples/basic"]);
+  const goGetIdx = commands.findIndex((cmd) => cmd.startsWith("go get "));
+  const firstTidyIdx = commands.indexOf("go mod tidy");
+  const addCmd = commands.find((cmd) => cmd.startsWith("git add --"));
+  assert(goGetIdx !== -1 && goGetIdx < firstTidyIdx);
+  assert(addCmd.includes("examples/basic/go.mod"));
+  assert(addCmd.includes("examples/basic/go.sum"));
 });

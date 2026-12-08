@@ -11,10 +11,16 @@ inputs:
     required: false
     default: ${{ github.token }}
 
+outputs:
+  updated:
+    description: Whether dependency updates were committed and pushed
+    value: ${{ steps.run.outputs.updated }}
+
 runs:
   using: composite
   steps:
     - name: Run dependency updater
+      id: run
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}
